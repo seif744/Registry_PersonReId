@@ -2,8 +2,12 @@
 cli.py  --  the human-in-the-loop Registration UI (terminal).
 
 ============================ THE BIG PICTURE ================================
-Batch review, run once capture has produced `pending_review/track_*/`
-folders (see gallery.py). For each track:
+Batch review, run once capture has produced `pending_review/<camera>/track_*/`
+folders (see gallery.py). One or more cameras may have been captured (in one
+run, or across several separate `--capture-only` runs) before a single review
+pass; the camera name for each track comes from its own manifest.json, not a
+single argument, precisely so reviewing several cameras together works. For
+each track:
 
     1. show the candidate crops (file paths + quality info)
     2. operator: new person / existing person / skip track
@@ -36,7 +40,8 @@ def _load_manifest(track_dir):
 
 
 def _print_candidates(manifest, track_dir, print_func):
-    print_func(f"\n=== Track {manifest['track_id']:04d} "
+    print_func(f"\n=== {manifest.get('camera') or 'unknown camera'} / "
+               f"Track {manifest['track_id']:04d} "
                f"({len(manifest['candidates'])} candidate crop(s)) ===")
     for i, c in enumerate(manifest["candidates"], start=1):
         q = c["quality"]
@@ -100,30 +105,40 @@ def _prompt_crop_selection(num_candidates, input_func, print_func):
     return sorted(set(indices))
 
 
+def _find_track_dirs(pending_dir):
+    """pending_dir/<camera>/track_*/ for every camera that was captured --
+    one or many, from one run or several separate --capture-only runs."""
+    if not os.path.isdir(pending_dir):
+        return []
+    track_dirs = []
+    for camera_name in sorted(os.listdir(pending_dir)):
+        camera_dir = os.path.join(pending_dir, camera_name)
+        if not os.path.isdir(camera_dir):
+            continue
+        for track_name in sorted(os.listdir(camera_dir)):
+            track_dir = os.path.join(camera_dir, track_name)
+            if os.path.isdir(track_dir) and os.path.exists(
+                    os.path.join(track_dir, "manifest.json")):
+                track_dirs.append(track_dir)
+    return track_dirs
+
+
 def run_review(pending_dir, registry_dir, store, extractor, collection_dim=512,
-               camera_name=None, input_func=input, print_func=print):
+               input_func=input, print_func=print):
     """
-    Walk every track_* folder under pending_dir and drive the operator
+    Walk every pending_dir/<camera>/track_*/ folder and drive the operator
     through registering it. Returns a summary dict for logging/tests.
     """
     os.makedirs(registry_dir, exist_ok=True)
-    if not os.path.isdir(pending_dir):
-        print_func(f"[cli] No pending_review directory at '{pending_dir}'.")
+    track_dirs = _find_track_dirs(pending_dir)
+    if not track_dirs:
+        print_func(f"[cli] No pending tracks under '{pending_dir}'.")
         return {"tracks_reviewed": 0, "crops_approved": 0}
-
-    track_dirs = sorted(
-        d for d in os.listdir(pending_dir)
-        if os.path.isdir(os.path.join(pending_dir, d))
-    )
 
     tracks_reviewed = 0
     crops_approved = 0
 
-    for track_name in track_dirs:
-        track_dir = os.path.join(pending_dir, track_name)
-        manifest_file = os.path.join(track_dir, "manifest.json")
-        if not os.path.exists(manifest_file):
-            continue
+    for track_dir in track_dirs:
         manifest = _load_manifest(track_dir)
         _print_candidates(manifest, track_dir, print_func)
 
@@ -159,7 +174,7 @@ def run_review(pending_dir, registry_dir, store, extractor, collection_dim=512,
                 "image_path": dest,
                 "quality": c["quality"]["score"],
                 "created_at": created_at,
-                "camera": camera_name,
+                "camera": manifest.get("camera"),
                 "track_id": manifest["track_id"],
                 "frame": c["frame"],
             }
@@ -178,6 +193,14 @@ def run_review(pending_dir, registry_dir, store, extractor, collection_dim=512,
                    f"{meta['name']} (person_id={person_id}).")
 
         shutil.rmtree(track_dir, ignore_errors=True)
+
+    # Tidy up: remove any camera folders left empty now that all their tracks
+    # are resolved (each track_dir was already removed above).
+    if os.path.isdir(pending_dir):
+        for camera_name in os.listdir(pending_dir):
+            camera_dir = os.path.join(pending_dir, camera_name)
+            if os.path.isdir(camera_dir) and not os.listdir(camera_dir):
+                os.rmdir(camera_dir)
 
     print_func(f"\n[cli] Review complete: {tracks_reviewed} track(s) reviewed, "
                f"{crops_approved} crop(s) registered.")

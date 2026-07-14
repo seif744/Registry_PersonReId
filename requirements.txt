@@ -5,11 +5,25 @@
 
 # --- Detection + tracking -------------------------------------------------
 ultralytics==8.4.89        # YOLO11 detector + ByteTrack tracker
+lap>=0.5.12                 # ByteTrack's assignment solver (ultralytics pulls
+                             # this in via auto-update if missing; pinned here
+                             # so a fresh install doesn't surprise-download it)
 
 # --- ReID model (appearance embeddings) -----------------------------------
 torch==2.12.1              # OSNet inference backend
 torchvision==0.27.1        # required by torchreid / ultralytics
 torchreid==0.2.5           # OSNet model definition
+# torchreid's own package metadata declares NO runtime dependencies (an
+# upstream packaging bug) even though `import torchreid` eagerly loads its
+# whole reid.{data,engine,...} tree. These three are genuinely required for
+# that import to succeed -- pinned explicitly so a fresh install doesn't
+# crash on `ModuleNotFoundError` the first time the extractor is used:
+scipy==1.15.3               # torchreid.reid.data.datasets.image.grid uses scipy.io.loadmat
+gdown==6.1.0                 # torchreid.reid.utils dataset-download helpers
+tensorboard==2.21.0           # torchreid.reid.engine imports torch.utils.tensorboard,
+                               # which itself requires the tensorboard package present
+                               # (matplotlib is NOT needed here -- already pulled in
+                               # transitively by ultralytics)
 
 # --- Vector store ---------------------------------------------------------
 qdrant-client==1.18.0      # embedding storage + nearest-neighbour search

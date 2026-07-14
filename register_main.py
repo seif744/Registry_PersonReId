@@ -123,11 +123,21 @@ def run_capture(name, path, cfg):
         quality_cfg=cfg.get("quality"),
     )
     gallery = TrackGallery(
+        source_name=name,
         pending_dir=gallery_cfg.get("pending_dir", "pending_review"),
         max_per_track=gallery_cfg.get("max_candidates_per_track", 12),
     )
 
     show_window = disp_cfg.get("show_window", True)
+    if show_window and not os.environ.get("DISPLAY"):
+        # No X server reachable (headless box, plain WSL without WSLg/an X
+        # server forwarded in) -- cv2.imshow's bundled Qt/xcb plugin doesn't
+        # just fail gracefully here, it can abort the whole process. Fail
+        # SAFE instead: skip the preview rather than crash the capture.
+        print("[register] display.show_window is on but no DISPLAY is set "
+              "-> running headless instead.")
+        show_window = False
+
     frame_index = 0
     tracks_seen = set()
 
@@ -148,12 +158,17 @@ def run_capture(name, path, cfg):
                 tracks_seen.add(candidate.track_id)
 
             if show_window:
-                annotated = draw_detections(frame.copy(), detections)
-                annotated = draw_hud(annotated, person_count=len(detections))
-                cv2.imshow(name, annotated)
-                if (cv2.waitKey(1) & 0xFF) == ord("q"):
-                    print("[register] 'q' pressed -> stopping capture.")
-                    break
+                try:
+                    annotated = draw_detections(frame.copy(), detections)
+                    annotated = draw_hud(annotated, person_count=len(detections))
+                    cv2.imshow(name, annotated)
+                    if (cv2.waitKey(1) & 0xFF) == ord("q"):
+                        print("[register] 'q' pressed -> stopping capture.")
+                        break
+                except cv2.error as e:
+                    print(f"[register] Live preview failed ({e}); "
+                          f"continuing headless.")
+                    show_window = False
 
             frame_index += 1
             if frame_index % 30 == 0:
@@ -228,7 +243,6 @@ def main():
         run_reset_registry(cfg)
         return
 
-    name = None
     if not args.review_only:
         name, path = resolve_source(args, cfg)
         run_capture(name, path, cfg)
@@ -242,7 +256,6 @@ def main():
             registry_dir=cfg["registry"]["dir"],
             store=store,
             extractor=extractor,
-            camera_name=name,
         )
 
     print("[register] All done.")
