@@ -1,0 +1,29 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Model weights (auto-downloaded / large binary checkpoints)
+*.pt
+src/reid/weights/*.pth
+
+# Local Qdrant data
+qdrant_data/
+qdrant_storage/
+
+# Register service outputs
+pending_review/*
+!pending_review/.gitkeep
+registry/*
+!registry/.gitkeep
+
+# Test videos / captures
+*.mp4
+*.avi
+vlc-record-2026-07-01-17h27m20s-rtsp___192.168.0.219_554_ch01_0-.avi
+vlc-record-2026-07-01-17h27m21s-rtsp___192.168.0.224_554_ch01_0-.avi
+*.mov
+*.mkv

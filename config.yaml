@@ -1,0 +1,92 @@
+# =============================================================================
+# config.yaml -- all the knobs for the Register service. register_main.py
+# reads this at startup. Shape mirrors Inference's config.yaml on purpose
+# (same detector/tracker/reid knobs) since it reuses those modules verbatim.
+# =============================================================================
+
+source:
+  # A single video file or RTSP/HTTP stream URL. Registration is a deliberate,
+  # supervised enrollment session (one operator, one camera at a time), so
+  # unlike Inference there's no source.videos list / multi-camera threading.
+  # Override at runtime with --source <path-or-url>.
+  video: null
+  # A friendly name for this source; stamped into registry payloads/metadata
+  # as "camera" so you can later tell which feed a crop came from. Defaults
+  # to the video's file name (minus extension) when null.
+  name: null
+  max_frames: 0        # 0 = process the whole video; set e.g. 90 for a quick test
+  resize_width: 0       # 0 = native resolution; downscale for CPU dev speed
+
+detector:
+  model: yolo11n.pt
+  confidence_threshold: 0.5   # slightly stricter than Inference's 0.4 -- registration
+                              # only wants confident, clean boxes as candidates
+  person_class_id: 0
+  # Same pose-ensemble box-splitting Inference uses; off by default to keep
+  # the register pipeline lightweight (registration crops are usually
+  # single-person walk-ups). Flip on for busier enrollment scenes.
+  pose_ensemble:
+    enabled: false
+    pose_model: yolo11n-pose.pt
+    min_containment: 0.6
+    conf: 0.25
+
+tracker:
+  enabled: true
+  config: bytetrack.yaml
+
+# STAGE: Temporal sampling -- only consider a given track again after this
+# many frames, so a track sitting still for 10 seconds doesn't produce 250
+# near-identical candidate crops.
+sampling:
+  interval: 15
+
+# STAGE: Quality filtering -- crops that fail these checks never become
+# candidates (never shown to the operator, never saved). Stricter than
+# Inference's ReID gate (e.g. lower max_occlusion_ratio) because a
+# registration crop should be a clean, single-person view.
+quality:
+  enabled: true
+  min_confidence: 0.5
+  min_width: 40
+  min_height: 100
+  min_area: 4000
+  min_box_area_ratio: 0.01
+  min_blur: 30.0             # Laplacian variance; raise if blurry crops leak in
+  min_brightness: 20.0
+  max_brightness: 235.0
+  min_aspect: 0.20            # width / height
+  max_aspect: 1.20
+  max_occlusion_ratio: 0.3   # reject if another person's box covers more of this one
+
+# STAGE: Track gallery -- how many candidate crops to keep per track (the
+# lowest quality-scoring one is evicted once a track goes over the cap) and
+# where they're written for the operator to review.
+gallery:
+  max_candidates_per_track: 12
+  pending_dir: pending_review
+
+# Same OSNet checkpoint Inference uses -- MUST match, so registered vectors
+# live in the same embedding space Inference searches against.
+reid:
+  weights: src/reid/weights/osnet_x1_0_market1501.pth
+  device: cpu
+
+# The permanent output: registry/<person>/ folders + metadata (person_fs.py)
+# and the Qdrant collection Inference will read from (in a separate,
+# out-of-scope change -- this service never touches Inference's "persons"
+# collection).
+registry:
+  dir: registry
+  collection: registry_gallery
+
+# Same shared local Qdrant server Inference's docker-compose.yml starts.
+# Both services point at the same URL so a newly registered person is
+# searchable immediately, without restarting Inference.
+store:
+  path: qdrant_data
+  url: http://localhost:6333
+
+display:
+  show_window: true    # live preview while capturing; false = headless
+  window_scale: 1.0
