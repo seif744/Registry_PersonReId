@@ -7,9 +7,9 @@ enroll/cli.py, and the Streamlit UI in registry_app.py) drive the exact same
 underlying operation, so it lives here ONCE instead of being copy-pasted:
 
     given a track's candidate crops + which indices the operator approved +
-    which person to file them under -> embed ONLY those crops, copy them
-    into registry/person_XXXX/, upsert into Qdrant, update metadata.json,
-    and resolve (delete) the track's pending_review folder.
+    which person to file them under -> embed ONLY those crops, upsert into
+    Qdrant, update metadata.json, and resolve (delete) the track's
+    pending_review folder.
 
 Neither front-end talks to person_fs, the extractor, or the store directly
 for this operation -- they just collect operator input and call
@@ -53,9 +53,9 @@ def register_crops(track_dir, manifest, person_id, indices, registry_dir,
                     store, extractor):
     """
     Embed the approved crops (1-based `indices` into manifest["candidates"]),
-    copy them into registry/person_XXXX/, upsert into Qdrant, update
-    metadata.json, and resolve the track (delete track_dir) regardless of
-    whether any crop was approved. Returns the number of crops registered.
+    upsert them into Qdrant, update metadata.json, and resolve the track
+    (delete track_dir) regardless of whether any crop was approved. Returns
+    the number of crops registered.
     """
     # Local import: person_fs is register-package-internal and this keeps
     # the module importable standalone (e.g. from tests) without src/ on
@@ -72,15 +72,8 @@ def register_crops(track_dir, manifest, person_id, indices, registry_dir,
         meta = person_fs.load_metadata(registry_dir, person_id)
         payloads = []
         created_at = datetime.now().isoformat()
-        next_index = len(meta["crops"]) + 1
         for c, emb in zip(approved, embeddings):
-            crop_filename = f"crop_{next_index:03d}.jpg"
-            next_index += 1
-            dest = os.path.join(person_fs.person_dir(registry_dir, person_id), crop_filename)
-            shutil.copy2(os.path.join(track_dir, c["file"]), dest)
-
             record = {
-                "image_path": dest,
                 "quality": c["quality"]["score"],
                 "created_at": created_at,
                 "camera": manifest.get("camera"),

@@ -77,7 +77,7 @@ Qdrant server and the ReID model's weights file.
    │      registrar.register_crops(), ONLY for approved crops:         │
    │        ReIDExtractor.extract_batch  → 512-d embeddings          │  (reused, unchanged)
    │        PersonVectorStore.add_many   → upsert into registry_gallery │ (reused, unchanged)
-   │        copy crop → registry/person_XXXX/, update metadata.json  │  NEW
+   │        update metadata.json only, no permanent crop files       │  NEW
    │      delete the track's pending_review folder (resolved)        │
    └─────────────────────────────────────────────────────────────┘
 ```
@@ -119,19 +119,19 @@ Qdrant server and the ReID model's weights file.
 - **`person_fs.py`** -- the `registry/person_XXXX/` filesystem layout:
   person id allocation, `metadata.json` read/write, `list_people()`. The
   filesystem, not Qdrant, is the source of truth for "who is registered" --
-  Qdrant only holds the searchable vectors.
+  Qdrant only holds the searchable vectors and payload metadata.
 - **`registrar.py`** -- the one place that actually does the registration
-  operation (embed only approved crops, copy into `registry/`, upsert
-  Qdrant, update `metadata.json`, resolve the track). `registry_app.py`
-  calls this rather than doing it inline, so the UI file stays pure
-  input-collection and the operation itself is unit-testable on its own.
+  operation (embed only approved crops, upsert Qdrant, update `metadata.json`,
+  resolve the track). `registry_app.py` calls this rather than doing it
+  inline, so the UI file stays pure input-collection and the operation
+  itself is unit-testable on its own.
 
 ### `registry_app.py` (Streamlit, the Registration UI)
 Run with `streamlit run registry_app.py`. Loads the pending-review queue
 into `st.session_state`, shows one track at a time as an image grid
 (checkbox per crop, default-checked), lets the operator assign it to a new
 or existing person, and calls `registrar.py` on submit. A second tab lists
-everyone registered so far with a crop preview. The ReID model and Qdrant
+everyone registered so far with a crop-history table. The ReID model and Qdrant
 client are loaded once via `st.cache_resource` (both are expensive: model
 weights + a network/disk handle) and reused across reruns -- Streamlit
 reruns the whole script on every widget interaction, so anything that
@@ -159,7 +159,6 @@ class). Each point is **one approved crop**, payload:
   "person_id": 17,
   "name": "John Doe",
   "employee_id": "EMP001",
-  "image_path": "registry/person_0017/crop_003.jpg",
   "created_at": "2026-07-14T10:32:00",
   "quality": 0.91,
   "camera": "cam_219",
@@ -172,8 +171,9 @@ class). Each point is **one approved crop**, payload:
 product spec's example payload -- harmless for any future Inference read
 path, useful for debugging which capture session produced a given vector.)
 
-Approved crops are also copied to `registry/person_XXXX/crop_NNN.jpg` and
-recorded in that person's `metadata.json`, independent of Qdrant.
+Approved crops are embedded into Qdrant and recorded in that person's
+`metadata.json`. The crop images remain in `pending_review/` only until
+the operator submits the review action, after which the track is purged.
 
 ---
 

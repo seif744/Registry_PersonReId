@@ -4,9 +4,6 @@ person_fs.py  --  the `registry/` filesystem layout: one folder per person.
     registry/
       person_0001/
         metadata.json     {"person_id", "name", "employee_id", "crops": [...]}
-        crop_001.jpg
-        crop_002.jpg
-        ...
 
 The filesystem is the SOURCE OF TRUTH for "which people exist" (list_people
 reads metadata.json files, not Qdrant) -- Qdrant only stores the searchable

@@ -7,9 +7,8 @@ Browser front-end for the same registration step enroll/cli.py drives from
 a terminal: browse pending_review/<camera>/track_*/ candidate crops, pick a
 new or existing person, choose which crops to approve, submit. Both this
 app and the CLI call registrar.py for the actual work (embed only approved
-crops, upsert Qdrant, copy into registry/, update metadata.json) -- this
-file is only concerned with collecting operator input in a browser instead
-of a terminal.
+crops, upsert Qdrant, update metadata.json) -- this file is only concerned
+with collecting operator input in a browser instead of a terminal.
 
 Capture (running the camera/video pipeline) is NOT done here -- run
 `python register_main.py --source ... --capture-only` first, then open this
@@ -151,6 +150,7 @@ def render_review_tab(cfg, store, extractor):
     if st.button("Submit", type="primary", key=f"{track_dir}::submit"):
         if decision == "Skip track":
             registrar.skip_track(track_dir)
+            registrar.cleanup_empty_camera_dirs(pending_dir)
             st.session_state.pos += 1
             st.rerun()
         else:
@@ -168,6 +168,7 @@ def render_review_tab(cfg, store, extractor):
             n = registrar.register_crops(
                 track_dir, manifest, person_id, indices, registry_dir,
                 store, extractor)
+            registrar.cleanup_empty_camera_dirs(pending_dir)
             if n:
                 st.toast(f"Registered {n} crop(s) for person_id={person_id}.")
             st.session_state.pos += 1
@@ -188,12 +189,11 @@ def render_people_tab(cfg):
         format_func=lambda pid: next(p["name"] for p in people if p["person_id"] == pid),
     )
     meta = person_fs.load_metadata(registry_dir, picked)
-    cols = st.columns(6)
-    for i, c in enumerate(meta["crops"]):
-        with cols[i % 6]:
-            if os.path.exists(c["image_path"]):
-                st.image(c["image_path"], width='stretch')
-            st.caption(f"{c.get('camera') or '?'}  \nq={c['quality']:.2f}")
+    if not meta.get("crops"):
+        st.info("No approved crops stored for this person yet.")
+        return
+
+    st.dataframe(meta["crops"], width='stretch', hide_index=True)
 
 
 def main():
