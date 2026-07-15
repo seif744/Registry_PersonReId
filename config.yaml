@@ -88,5 +88,9 @@ store:
   url: http://localhost:6333
 
 display:
-  show_window: true    # live preview while capturing; false = headless
+  # Live preview while capturing; false = headless. Needs a working X server
+  # (WSLg, or an X server like VcXsrv/Xming forwarded in on plain WSL2) --
+  # without one, cv2.imshow's bundled Qt/xcb plugin can crash the process.
+  # register_main.py auto-falls-back to headless if $DISPLAY isn't set.
+  show_window: false
   window_scale: 1.0

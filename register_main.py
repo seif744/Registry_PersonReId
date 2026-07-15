@@ -1,16 +1,21 @@
 """
-register_main.py  --  the ENTRY POINT for the Register service.
+register_main.py  --  the CAPTURE entry point for the Register service.
 
     python register_main.py --source clip.mp4
 
-This is the "conductor" for enrollment. It reads config.yaml and runs, for
-ONE video/stream source:
+This is the "conductor" for the capture side of enrollment ONLY. It reads
+config.yaml and runs, for ONE video/stream source:
 
     STAGE 1-2   VideoSource        video/stream -> frame
     STAGE 3-4   PersonDetector     frame        -> [Detection + track_id]  (YOLO11n + ByteTrack)
     STAGE 5     TrackSampler       frame+dets   -> Candidate crops (temporal sampling + quality gate)
-    STAGE 6     TrackGallery       Candidate    -> pending_review/track_<id>/ (crops + manifest.json)
-    STAGE 7     enroll.cli         operator review -> registry/person_XXXX/ + Qdrant `registry_gallery`
+    STAGE 6     TrackGallery       Candidate    -> pending_review/<camera>/track_<id>/ (crops + manifest.json)
+
+Reviewing what capture produced (new/existing person, which crops to
+approve) is the Streamlit app's job -- run `streamlit run registry_app.py`
+once you have candidates on disk. This file never prompts for that; it's a
+non-interactive capture step you can run repeatedly (once per camera) before
+reviewing everything together.
 
 Unlike Inference's main.py, this is single-threaded and single-source on
 purpose: registration is a deliberate, supervised enrollment session (one
@@ -27,6 +32,7 @@ read from. Inference's own repo/collection is never touched by this file.
 
 import argparse
 import os
+import shutil
 import sys
 
 import cv2
@@ -39,7 +45,7 @@ from detector import PersonDetector
 from drawing import draw_detections, draw_hud
 from enroll.sampler import TrackSampler
 from enroll.gallery import TrackGallery
-from enroll import person_fs, cli as enroll_cli
+from enroll import person_fs
 
 
 def load_dotenv(path=".env"):
@@ -90,13 +96,6 @@ def build_store(cfg):
     )
 
 
-def build_extractor(cfg):
-    from reid.extractor import ReIDExtractor
-    reid_cfg = cfg.get("reid", {})
-    print("[register] Loading ReID model (same checkpoint Inference uses)...")
-    return ReIDExtractor(weights=reid_cfg["weights"], device=reid_cfg.get("device"))
-
-
 def run_capture(name, path, cfg):
     """STAGE 1-6: decode, detect+track, sample, quality-gate, and persist
     candidate crops to pending_review/. Returns nothing -- everything useful
@@ -111,6 +110,18 @@ def run_capture(name, path, cfg):
     max_frames = src_cfg.get("max_frames", 0)
     resize_width = src_cfg.get("resize_width", 0)
 
+    # Start this camera's pending_review/<name>/ folder clean. Without this,
+    # re-running capture for the same source (e.g. after a crash, or just
+    # re-testing) would let a fresh in-memory TrackGallery accumulate NEW
+    # candidates in a directory that still has an OLD run's leftover files
+    # and manifest -- the two views of "what's in this track" disagree, and
+    # a stale manifest entry pointing at a file that no longer matches
+    # reality is exactly what crashes the review UI later.
+    camera_pending_dir = os.path.join(
+        gallery_cfg.get("pending_dir", "pending_review"), name)
+    if os.path.isdir(camera_pending_dir):
+        shutil.rmtree(camera_pending_dir)
+
     detector = PersonDetector(
         model_path=det_cfg["model"],
         confidence_threshold=det_cfg["confidence_threshold"],
@@ -123,11 +134,21 @@ def run_capture(name, path, cfg):
         quality_cfg=cfg.get("quality"),
     )
     gallery = TrackGallery(
+        source_name=name,
         pending_dir=gallery_cfg.get("pending_dir", "pending_review"),
         max_per_track=gallery_cfg.get("max_candidates_per_track", 12),
     )
 
     show_window = disp_cfg.get("show_window", True)
+    if show_window and not os.environ.get("DISPLAY"):
+        # No X server reachable (headless box, plain WSL without WSLg/an X
+        # server forwarded in) -- cv2.imshow's bundled Qt/xcb plugin doesn't
+        # just fail gracefully here, it can abort the whole process. Fail
+        # SAFE instead: skip the preview rather than crash the capture.
+        print("[register] display.show_window is on but no DISPLAY is set "
+              "-> running headless instead.")
+        show_window = False
+
     frame_index = 0
     tracks_seen = set()
 
@@ -148,12 +169,17 @@ def run_capture(name, path, cfg):
                 tracks_seen.add(candidate.track_id)
 
             if show_window:
-                annotated = draw_detections(frame.copy(), detections)
-                annotated = draw_hud(annotated, person_count=len(detections))
-                cv2.imshow(name, annotated)
-                if (cv2.waitKey(1) & 0xFF) == ord("q"):
-                    print("[register] 'q' pressed -> stopping capture.")
-                    break
+                try:
+                    annotated = draw_detections(frame.copy(), detections)
+                    annotated = draw_hud(annotated, person_count=len(detections))
+                    cv2.imshow(name, annotated)
+                    if (cv2.waitKey(1) & 0xFF) == ord("q"):
+                        print("[register] 'q' pressed -> stopping capture.")
+                        break
+                except cv2.error as e:
+                    print(f"[register] Live preview failed ({e}); "
+                          f"continuing headless.")
+                    show_window = False
 
             frame_index += 1
             if frame_index % 30 == 0:
@@ -198,16 +224,12 @@ def run_reset_registry(cfg):
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Real-time person Register service.")
+    p = argparse.ArgumentParser(
+        description="Capture step for the Register service. Review pending "
+                    "candidates afterward with: streamlit run registry_app.py")
     p.add_argument("--source", metavar="PATH_OR_URL", default=None,
                     help="Video file or RTSP/HTTP stream URL. Overrides "
                          "config.yaml's source.video.")
-    p.add_argument("--capture-only", action="store_true",
-                    help="Run capture and build pending_review/, but skip the "
-                         "operator review step.")
-    p.add_argument("--review-only", action="store_true",
-                    help="Skip capture; just run the operator review over "
-                         "whatever is already in pending_review/.")
     p.add_argument("--list", action="store_true",
                     help="List registered people and exit.")
     p.add_argument("--reset-registry", action="store_true",
@@ -228,24 +250,10 @@ def main():
         run_reset_registry(cfg)
         return
 
-    name = None
-    if not args.review_only:
-        name, path = resolve_source(args, cfg)
-        run_capture(name, path, cfg)
-
-    if not args.capture_only:
-        print("[register] Starting operator review...")
-        store = build_store(cfg)
-        extractor = build_extractor(cfg)
-        enroll_cli.run_review(
-            pending_dir=cfg["gallery"].get("pending_dir", "pending_review"),
-            registry_dir=cfg["registry"]["dir"],
-            store=store,
-            extractor=extractor,
-            camera_name=name,
-        )
-
-    print("[register] All done.")
+    name, path = resolve_source(args, cfg)
+    run_capture(name, path, cfg)
+    print("[register] Capture done. Review candidates with: "
+          "streamlit run registry_app.py")
 
 
 if __name__ == "__main__":
