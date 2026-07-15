@@ -65,15 +65,16 @@ Qdrant server and the ReID model's weights file.
    │      └─ writes crop jpgs + manifest.json as it goes (crash-safe)
    │ 6. live preview window (optional, reuses drawing.py)          │
    └─────────────────────────────────────────────────────────────┘
-                            │  (video ends / operator quits)
+                            │  (video ends / register_main.py exits)
                             ▼
    ┌─────────────────────────────────────────────────────────────┐
-   │ 7. enroll/cli.py — Registration UI (terminal, batch review)   │  NEW
-   │      for each track in pending_review/:                       │
-   │        show candidate crops + quality info                    │
-   │        operator: new person / existing person / skip           │
-   │        operator: which crop indices to approve                 │
-   │      ONLY for approved crops:                                   │
+   │ 7. Registration UI — registry_app.py (Streamlit)                │
+   │      thin front-end over enroll/registrar.py:                   │
+   │      for each track in pending_review/<camera>/:                │
+   │        show candidate crops + quality info                      │
+   │        operator: new person / existing person / skip             │
+   │        operator: which crop indices to approve                   │
+   │      registrar.register_crops(), ONLY for approved crops:         │
    │        ReIDExtractor.extract_batch  → 512-d embeddings          │  (reused, unchanged)
    │        PersonVectorStore.add_many   → upsert into registry_gallery │ (reused, unchanged)
    │        copy crop → registry/person_XXXX/, update metadata.json  │  NEW
@@ -110,22 +111,40 @@ Qdrant server and the ReID model's weights file.
   the quality gate; emits `Candidate` objects.
 - **`gallery.py`** -- `TrackGallery`: bounds candidates per track (evicts
   the lowest-scoring one over cap) and persists them to
-  `pending_review/track_<id>/` (crop jpgs + `manifest.json`) as capture
-  runs, so an interrupted run doesn't lose already-sampled candidates.
+  `pending_review/<camera>/track_<id>/` (crop jpgs + `manifest.json`) as
+  capture runs, so an interrupted run doesn't lose already-sampled
+  candidates. Namespaced by camera/source name because ByteTrack restarts
+  track ids from 1 per video -- without this, two cameras' `track_0001`
+  would collide and merge two different people's crops.
 - **`person_fs.py`** -- the `registry/person_XXXX/` filesystem layout:
   person id allocation, `metadata.json` read/write, `list_people()`. The
   filesystem, not Qdrant, is the source of truth for "who is registered" --
   Qdrant only holds the searchable vectors.
-- **`cli.py`** -- the operator-facing terminal review flow described above.
-  `input`/`print` are injectable so it can be driven by scripted stdin in
-  tests.
+- **`registrar.py`** -- the one place that actually does the registration
+  operation (embed only approved crops, copy into `registry/`, upsert
+  Qdrant, update `metadata.json`, resolve the track). `registry_app.py`
+  calls this rather than doing it inline, so the UI file stays pure
+  input-collection and the operation itself is unit-testable on its own.
 
-### `register_main.py`
+### `registry_app.py` (Streamlit, the Registration UI)
+Run with `streamlit run registry_app.py`. Loads the pending-review queue
+into `st.session_state`, shows one track at a time as an image grid
+(checkbox per crop, default-checked), lets the operator assign it to a new
+or existing person, and calls `registrar.py` on submit. A second tab lists
+everyone registered so far with a crop preview. The ReID model and Qdrant
+client are loaded once via `st.cache_resource` (both are expensive: model
+weights + a network/disk handle) and reused across reruns -- Streamlit
+reruns the whole script on every widget interaction, so anything that
+shouldn't reload every click must be cached explicitly.
+
+### `register_main.py` (capture only)
 Single-threaded, single-source conductor (unlike Inference's
 thread-per-camera `main.py`): registration is a deliberate, supervised
-enrollment session, not an always-on multi-camera service. Subcommands:
-plain run (capture + review), `--capture-only`, `--review-only`, `--list`,
-`--reset-registry` (destructive, guarded by a confirmation prompt).
+enrollment session, not an always-on multi-camera service. It ONLY captures
+-- it never prompts for a person or crop approval. `--source` points it at
+one video/stream; run it again per camera to add more before reviewing.
+`--list` / `--reset-registry` are the only other subcommands (the latter
+destructive, guarded by a confirmation prompt).
 
 ---
 

@@ -70,9 +70,17 @@ class TrackGallery:
             },
         }
 
+        ok = cv2.imwrite(os.path.join(track_dir, filename), candidate.crop)
+        if not ok:
+            # Never let the manifest claim a crop exists when the write
+            # itself failed -- that's exactly what makes the review UI
+            # crash later trying to open a file that was never written.
+            print(f"[gallery] WARNING: failed to write {filename} for "
+                  f"track {candidate.track_id}; skipping this candidate.")
+            return
+
         entries = self._entries.setdefault(candidate.track_id, [])
         entries.append(entry)
-        cv2.imwrite(os.path.join(track_dir, filename), candidate.crop)
 
         if len(entries) > self.max_per_track:
             worst = min(entries, key=lambda e: e["quality"]["score"])

@@ -32,3 +32,6 @@ qdrant-client==1.18.0      # embedding storage + nearest-neighbour search
 numpy==2.2.6
 opencv-python==5.0.0.93    # frame decode, crops, drawing, video writing
 PyYAML==6.0.3              # reads config.yaml
+
+# --- Registration UI --------------------------------------------------------
+streamlit==1.51.0          # registry_app.py -- browser review UI

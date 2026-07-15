@@ -10,8 +10,8 @@ graph TD
     A[📹 Video / Stream] --> B[Detect + Track<br/><sub>YOLO11n + ByteTrack</sub>]
     B --> C[Temporal Sample<br/><sub>skip near-duplicate frames</sub>]
     C --> D[Quality Gate<br/><sub>blur · size · aspect · occlusion</sub>]
-    D --> E[(pending_review/<br/>track_*)]
-    E --> F{Operator Review}
+    D --> E[(pending_review/<br/>cam/track_*)]
+    E --> F{Operator Review<br/><sub>Streamlit UI</sub>}
     F -->|new person| G[Create Person]
     F -->|existing person| H[Pick Person]
     F -->|skip| X[Discard Track]
@@ -40,12 +40,30 @@ uses, so registered vectors live in the space Inference searches.
 
 ## Usage
 
-| Command | Does |
+**1. Capture** — build `pending_review/` from a video/stream (one camera at a time):
+
+```bash
+python register_main.py --source clip.mp4
+```
+
+Run it again with a different `--source` to add more cameras before
+reviewing — each is namespaced under its own `pending_review/<camera>/`, so
+nothing collides. This step is capture-only; it never prompts you.
+
+**2. Review** — the browser UI, once capture has produced candidates:
+
+```bash
+streamlit run registry_app.py
+```
+
+Browse each pending track's crops as an image grid, uncheck any you don't
+want, assign to a new or existing person, and submit — only approved crops
+get embedded and upserted into `registry_gallery`. A second tab lists
+everyone already registered.
+
+| Other commands | Does |
 |---|---|
-| `python register_main.py --source clip.mp4` | Capture **and** review, end to end |
-| `... --source clip.mp4 --capture-only` | Just build `pending_review/` |
-| `python register_main.py --review-only` | Resume/redo review, no camera needed |
-| `python register_main.py --list` | Show registered people |
+| `python register_main.py --list` | Print registered people and exit |
 | `python register_main.py --reset-registry` | ⚠️ Wipe `registry_gallery` |
 
 `--source` accepts a file path or RTSP/HTTP URL, and overrides
@@ -59,9 +77,10 @@ registry/
     metadata.json
     crop_001.jpg
     ...
-pending_review/           # scratch, cleared as tracks are reviewed
-  track_0007/
-    manifest.json
-    frame_000045.jpg
-    ...
+pending_review/            # scratch, cleared as tracks are reviewed
+  cam_219/
+    track_0007/
+      manifest.json
+      frame_000045.jpg
+      ...
 ```
